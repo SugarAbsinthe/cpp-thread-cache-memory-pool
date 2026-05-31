@@ -10,15 +10,15 @@ namespace Hosea_memoryPool
 
 void* ThreadCache::allocate(size_t size)
 {
-    // 处理0大小的分配请求
+    // 处理 0 大小的分配请求。
     if (size == 0)
     {
-        size = ALIGNMENT; // 至少分配一个对齐大小
+        size = ALIGNMENT; // 至少分配一个对齐单元
     }
     
     if (size > MAX_BYTES)
     {
-        // > MAX_BYTES：直接走系统分配，避免污染内存池层级
+        // > MAX_BYTES：直接走系统分配，避免污染内存池层级。
         void* ptr = malloc(size);
         if (ptr)
         {
@@ -27,8 +27,8 @@ void* ThreadCache::allocate(size_t size)
         return ptr;
     }
 
-    // (8KB, MAX_BYTES]：绕过Thread/Central，直接页级分配
-    // 这样ThreadCache只缓存热点小对象，减少冷class和本地元数据压力。
+    // (8KB, MAX_BYTES]：绕过 ThreadCache/CentralCache，直接走页级分配。
+    // 这样 ThreadCache 只缓存热点小对象，减少冷 size class 和本地元数据压力。
     if (!SizeClass::useThreadCache(size))
     {
         const size_t pages = (size + PageCache::PAGE_SIZE - 1) / PageCache::PAGE_SIZE;
@@ -40,7 +40,7 @@ void* ThreadCache::allocate(size_t size)
         return ptr;
     }
 
-    // <=8KB：小对象快路径，按size class走Thread -> Central。
+    // <= 8KB：小对象快路径，按 size class 走 ThreadCache -> CentralCache。
     const size_t index = SizeClass::getIndex(size);
     if (index >= SizeClass::kNumClasses)
     {
@@ -48,14 +48,14 @@ void* ThreadCache::allocate(size_t size)
     }
     const size_t classBytes = SizeClass::classSize(index);
 
-    // 检查线程本地自由链表
-    // 如果 freeList_[index] 不为空，表示该链表中有可用内存块
+    // 检查线程本地自由链表。
+    // 如果 freeList_[index] 不为空，说明该链表中有可用内存块。
     if (void* ptr = freeList_[index])
     {
-        // 把链表头改成原头结点的下一个
-        // 也就是将freeList_[index]指向的内存块的下一个内存块地址（取决于内存块的实现）
+        // 把链表头改成原头节点的下一个节点。
+        // 空闲块开头保存 next 指针，因此这里可以直接读出后继地址。
         freeList_[index] = *reinterpret_cast<void**>(ptr); 
-        // 从本地自由链表成功弹出一个块，计数减1
+        // 从本地自由链表成功弹出一个块，计数减 1。
         if (freeListSize_[index] > 0)
         {
             freeListSize_[index]--;
@@ -65,7 +65,7 @@ void* ThreadCache::allocate(size_t size)
         return ptr;
     }
 
-    // 如果线程本地自由链表为空，则从中心缓存获取一批内存
+    // 如果线程本地自由链表为空，则从 CentralCache 获取一批内存。
     Metrics::getInstance().recordThreadMiss();
     void* ptr = fetchFromCentralCache(index);
     if (ptr)
@@ -109,24 +109,24 @@ void ThreadCache::deallocate(void* ptr, size_t size)
     }
     Metrics::getInstance().recordDeallocate(SizeClass::classSize(index));
 
-    // 插入到线程本地自由链表
+    // 插入到线程本地自由链表。
     *reinterpret_cast<void**>(ptr) = freeList_[index];
     freeList_[index] = ptr;
 
-     // 更新自由链表大小
-    freeListSize_[index]++; // 增加对应大小类的自由链表大小
+    // 更新自由链表长度。
+    freeListSize_[index]++; // 增加对应 size class 的自由链表长度
 
-    // 判断是否需要将部分内存回收给中心缓存
+    // 判断是否需要将部分内存回收给 CentralCache。
     if (shouldReturnToCentralCache(index))
     {
         returnToCentralCache(index);
     }
 }
 
-// 判断是否需要将内存回收给中心缓存
+// 判断是否需要将内存回收给 CentralCache。
 bool ThreadCache::shouldReturnToCentralCache(size_t index)
 {
-    // 阈值按class大小自适应：小对象更容易复用，允许保留更多本地块。
+    // 阈值按 size class 自适应：小对象更容易复用，允许保留更多本地块。
     return freeListSize_[index] > getMaxFreeListLength(index);
 }
 
@@ -137,20 +137,20 @@ void* ThreadCache::fetchFromCentralCache(size_t index)
     {
         return nullptr;
     }
-    // 根据对象内存大小计算批量获取的数量
+    // 根据对象大小计算批量获取数量。
     size_t batchNum = getBatchNum(size);
-    // 从中心缓存批量获取内存
+    // 从 CentralCache 批量获取内存。
     void* start = CentralCache::getInstance().fetchRange(index, batchNum);
     if (!start) return nullptr;
 
-    // result 立即返回给调用方，只有剩余块进入本地自由链表
+    // result 立即返回给调用方，只有剩余块进入本地自由链表。
     if (batchNum > 0)
     {
         freeListSize_[index] += (batchNum - 1);
         Metrics::getInstance().recordBatchFetch(batchNum);
     }
 
-    // 取一个返回，其余放入线程本地自由链表
+    // 取一个返回，其余放入线程本地自由链表。
     void* result = start;
     if (batchNum > 1)
     {
@@ -174,7 +174,7 @@ void ThreadCache::returnToCentralCache(size_t index)
         return;
     }
 
-    // 触发归还后不再按1/4保留，而是回落到目标长度。
+    // 触发归还后不再按 1/4 保留，而是回落到目标长度。
     // 目标是降低“频繁触发-频繁归还”的抖动，稳定线程本地缓存水位。
     const size_t keepNum = std::max(size_t(1), maxLen / 2);
     size_t returnNum = batchNum - keepNum;
@@ -216,7 +216,7 @@ void ThreadCache::returnToCentralCache(size_t index)
         return;
     }
 
-    // 将要返回的部分和要保留的部分断开
+    // 将要返回的部分和要保留的部分断开。
     *reinterpret_cast<void**>(splitNode) = nullptr;
     freeList_[index] = start;
     freeListSize_[index] = actualKeep;
@@ -246,7 +246,7 @@ size_t ThreadCache::getMaxFreeListLength(size_t index) const
 
     if (classBytes <= 128)
     {
-        // 高频小对象：允许更高本地驻留，减少中心缓存争用
+        // 高频小对象：允许更高本地驻留，减少 CentralCache 争用。
         return 256;
     }
     if (classBytes <= 1024)
@@ -261,10 +261,10 @@ size_t ThreadCache::getMaxFreeListLength(size_t index) const
     return 16;
 }
 
-// 计算批量获取内存块的数量
+// 计算批量获取内存块的数量。
 size_t ThreadCache::getBatchNum(size_t size)
 {
-    // 以8KB为搬运预算，先得到原始批量，再按分段策略夹紧区间。
+    // 以 8KB 为搬运预算，先得到原始批量，再按分段策略夹紧区间。
     // 这能兼顾小对象吞吐（批量大）和大对象内存占用（批量小）。
     constexpr size_t BATCH_BYTES = 8 * 1024;
     const size_t raw = std::max(size_t(1), BATCH_BYTES / std::max(size_t(1), size));
@@ -285,4 +285,4 @@ size_t ThreadCache::getBatchNum(size_t size)
     return 1;
 }
 
-} // namespace memoryPool
+} // 命名空间 Hosea_memoryPool 结束

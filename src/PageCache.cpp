@@ -14,7 +14,7 @@ void PageCache::linkFreeSpanLocked(Span* span)
         return;
     }
 
-    // freeSpans_按页数分桶，每个桶维护一个双向链表；新空闲span头插，O(1)。
+    // freeSpans_ 按页数分桶，每个桶维护一个双向链表；新空闲 span 头插，O(1)。
     span->isFree = true;
     span->prevFree = nullptr;
 
@@ -34,7 +34,7 @@ void PageCache::unlinkFreeSpanLocked(Span* span)
         return;
     }
 
-    // 仅从“同页数桶”的双向链表中摘除节点，不改变spanMap_索引。
+    // 仅从“同页数桶”的双向链表中摘除节点，不改变 spanMap_ 索引。
     auto it = freeSpans_.find(span->numPages);
     if (it == freeSpans_.end())
     {
@@ -77,7 +77,7 @@ bool PageCache::canMerge(const Span* left, const Span* right) const
         return false;
     }
 
-    // 只有物理上连续且都处于空闲态的span才能合并。
+    // 只有物理上连续且都处于空闲态的 span 才能合并。
     void* leftEnd = static_cast<char*>(left->pageAddr) + left->numPages * PAGE_SIZE;
     return leftEnd == right->pageAddr;
 }
@@ -86,7 +86,7 @@ void* PageCache::allocateSpan(size_t numPages)
 {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    // lower_bound表示“找第一个页数 >= 请求”的空闲桶，优先复用缓存span。
+    // lower_bound 表示“找第一个页数 >= 请求”的空闲桶，优先复用缓存 span。
     auto it = freeSpans_.lower_bound(numPages);
     if (it != freeSpans_.end())
     {
@@ -94,7 +94,7 @@ void* PageCache::allocateSpan(size_t numPages)
         unlinkFreeSpanLocked(span);
 
         // 仅统计“仍驻留在用户态内存池中的空闲页”。
-        // 已经madvise回内核的span不计入cachedFreePages_。
+        // 已经通过 madvise 归还给内核的 span 不计入 cachedFreePages_。
         if (!span->releasedToOS)
         {
             cachedFreePages_ = (cachedFreePages_ >= span->numPages)
@@ -109,7 +109,7 @@ void* PageCache::allocateSpan(size_t numPages)
             remain->pageAddr = static_cast<char*>(span->pageAddr) + numPages * PAGE_SIZE;
             remain->numPages = span->numPages - numPages;
             remain->isFree = true;
-            // 切分后沿用原span的released状态，保持cachedFreePages_语义一致。
+            // 切分后沿用原 span 的 released 状态，保持 cachedFreePages_ 语义一致。
             remain->releasedToOS = span->releasedToOS;
 
             spanMap_[remain->pageAddr] = remain;
@@ -157,7 +157,7 @@ void PageCache::maybeScavengeLocked()
          it != freeSpans_.rend() && cachedFreePages_ > SCAVENGE_LOW_WATERMARK_PAGES;
          ++it)
     {
-        // 从大span开始回收，通常能更快降低页数并减少后续碎片。
+        // 从大 span 开始回收，通常能更快降低页数并减少后续碎片。
         Span* span = it->second;
         while (span && cachedFreePages_ > SCAVENGE_LOW_WATERMARK_PAGES)
         {
@@ -165,7 +165,7 @@ void PageCache::maybeScavengeLocked()
 
             if (!span->releasedToOS && span->numPages >= SCAVENGE_MIN_SPAN_PAGES)
             {
-                // MADV_DONTNEED释放物理页，但保留虚拟地址映射，后续可无缝复用。
+                // MADV_DONTNEED 释放物理页，但保留虚拟地址映射，后续可无缝复用。
                 if (madvise(span->pageAddr, span->numPages * PAGE_SIZE, MADV_DONTNEED) == 0)
                 {
                     span->releasedToOS = true;
@@ -199,10 +199,10 @@ void PageCache::deallocateSpan(void* ptr, size_t numPages)
         return;
     }
 
-    // 页数以spanMap_中的真实记录为准，外部传入numPages仅作接口兼容。
+    // 页数以 spanMap_ 中的真实记录为准，外部传入 numPages 仅作接口兼容。
     (void)numPages;
     span->isFree = true;
-    // span重新进入空闲池后视为“可立即复用”，released标记重置。
+    // span 重新进入空闲池后视为“可立即复用”，released 标记重置。
     span->releasedToOS = false;
     span->nextFree = nullptr;
     span->prevFree = nullptr;
@@ -211,7 +211,7 @@ void PageCache::deallocateSpan(void* ptr, size_t numPages)
     {
         bool merged = false;
 
-        // 先尝试向右合并（当前span尾地址作为右邻居起点）
+        // 先尝试向右合并（当前 span 尾地址作为右邻居起点）。
         void* rightAddr = static_cast<char*>(span->pageAddr) + span->numPages * PAGE_SIZE;
         auto rightIt = spanMap_.find(rightAddr);
         if (rightIt != spanMap_.end())
@@ -236,7 +236,7 @@ void PageCache::deallocateSpan(void* ptr, size_t numPages)
             }
         }
 
-        // 再尝试向左合并；若成功，span所有权转移到left。
+        // 再尝试向左合并；若成功，span 所有权转移到 left。
         auto currentIt = spanMap_.find(span->pageAddr);
         if (currentIt != spanMap_.end() && currentIt != spanMap_.begin())
         {
@@ -270,7 +270,7 @@ void PageCache::deallocateSpan(void* ptr, size_t numPages)
 
         if (!merged)
         {
-            // 两侧都无法继续合并时退出，得到当前最大可合并span。
+            // 两侧都无法继续合并时退出，得到当前最大可合并 span。
             break;
         }
     }
@@ -289,7 +289,7 @@ void* PageCache::systemAlloc(size_t numPages)
 {
     size_t size = numPages * PAGE_SIZE;
 
-    // 使用mmap分配内存
+    // 使用 mmap 分配内存。
     void* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (ptr == MAP_FAILED)
@@ -303,4 +303,4 @@ void* PageCache::systemAlloc(size_t numPages)
     return ptr;
 }
 
-} // namespace memoryPool
+} // 命名空间 Hosea_memoryPool 结束

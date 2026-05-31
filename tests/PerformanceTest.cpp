@@ -9,6 +9,7 @@
 #include <string>
 #include <cstdlib>
 #include <cstdint>
+#include <algorithm>
 
 using namespace Hosea_memoryPool;
 using namespace std::chrono;
@@ -65,7 +66,7 @@ void printMetricsSummary(const char* title)
               << m.bytesInUsePeak << std::endl;
 }
 
-} // namespace
+} // 匿名命名空间结束
 
 // 计时器类
 class Timer 
@@ -99,7 +100,7 @@ public:
     static void warmup() 
     {
         std::cout << "Warming up memory systems...\n";
-        // 使用 pair 来存储指针和对应的大小
+        // 使用 pair 存储指针和对应大小。
         std::vector<std::pair<void*, size_t>> warmupPtrs;
         
         // 预热内存池
@@ -107,14 +108,14 @@ public:
         {
             for (size_t size : {32, 64, 128, 256, 512}) {
                 void* p = MemoryPool::allocate(size);
-                warmupPtrs.emplace_back(p, size);  // 存储指针和对应的大小
+                warmupPtrs.emplace_back(p, size);  // 存储指针和对应大小
             }
         }
         
         // 释放预热内存
         for (const auto& [ptr, size] : warmupPtrs) 
         {
-            MemoryPool::deallocate(ptr, size);  // 使用实际分配的大小进行释放
+            MemoryPool::deallocate(ptr, size);  // 使用实际分配大小释放
         }
         
         std::cout << "Warmup complete.\n\n";
@@ -156,7 +157,7 @@ public:
                       << t.elapsed() << " ms" << std::endl;
         }
         
-        // 测试new/delete
+        // 测试 new/delete
         {
             Timer t;
             std::vector<void*> ptrs;
@@ -194,7 +195,7 @@ public:
         
         auto threadFunc = [allocsPerThread, seed](bool useMemPool, size_t threadId) 
         {
-            // 每个线程使用“全局seed + 线程偏移”生成独立且可复现的随机序列。
+            // 每个线程使用“全局随机种子 + 线程偏移”生成独立且可复现的随机序列。
             const auto threadSeed = static_cast<std::mt19937::result_type>(
                 seed + static_cast<uint64_t>(threadId) * 1315423911ULL);
             std::mt19937 gen(threadSeed);
@@ -212,7 +213,7 @@ public:
                 
                 // 随机释放一些内存
                 if (!ptrs.empty() && releaseDis(gen) < 75) 
-                {  // 75%的概率释放
+                {  // 75% 的概率释放
                     std::uniform_int_distribution<size_t> indexDis(0, ptrs.size() - 1);
                     size_t index = indexDis(gen);
                     if (useMemPool) {
@@ -258,7 +259,7 @@ public:
                       << t.elapsed() << " ms" << std::endl;
         }
         
-        // 测试new/delete
+        // 测试 new/delete
         {
             Timer t;
             std::vector<std::thread> threads;
@@ -277,15 +278,45 @@ public:
                       << t.elapsed() << " ms" << std::endl;
         }
     }
+
+    // 4. 多线程扩展性测试：覆盖从低并发到过订阅并发的线程数矩阵。
+    static void testHighConcurrencySweep(size_t configuredThreads,
+                                         size_t allocsPerThread,
+                                         uint64_t seed)
+    {
+        std::vector<size_t> threadCounts = {1, 2, 4, 8, 16, 32, configuredThreads};
+        const unsigned hw = std::thread::hardware_concurrency();
+        if (hw > 0)
+        {
+            threadCounts.push_back(static_cast<size_t>(std::min<unsigned>(hw, 64)));
+            threadCounts.push_back(static_cast<size_t>(std::min<unsigned>(hw * 2, 64)));
+        }
+
+        std::sort(threadCounts.begin(), threadCounts.end());
+        threadCounts.erase(std::unique(threadCounts.begin(), threadCounts.end()), threadCounts.end());
+
+        const size_t sweepAllocsPerThread =
+            std::max(size_t(5000), std::min(allocsPerThread, size_t(15000)));
+
+        std::cout << "\nTesting high-concurrency sweep"
+                  << " (allocs_per_thread=" << sweepAllocsPerThread
+                  << ", requested_threads=" << configuredThreads
+                  << ", hw_threads=" << hw << "):" << std::endl;
+
+        for (size_t threads : threadCounts)
+        {
+            testMultiThreaded(threads, sweepAllocsPerThread, seed + threads * 1009ULL);
+        }
+    }
     
-    // 4. 混合大小测试
+    // 5. 混合大小测试
     static void testMixedSizes(uint64_t seed) 
     {
         constexpr size_t NUM_ALLOCS = 50000;
         const size_t SIZES[] = {16, 32, 64, 128, 256, 512, 1024, 2048};
         std::vector<size_t> requestSizes;
         requestSizes.reserve(NUM_ALLOCS);
-        // 预生成固定请求序列，确保MemoryPool与new/delete面对同一批尺寸请求。
+        // 预生成固定请求序列，确保 MemoryPool 与 new/delete 面对同一批尺寸请求。
         std::mt19937 gen(static_cast<std::mt19937::result_type>(seed));
         std::uniform_int_distribution<size_t> idxDist(0, 7);
         for (size_t i = 0; i < NUM_ALLOCS; ++i)
@@ -329,7 +360,7 @@ public:
                       << t.elapsed() << " ms" << std::endl;
         }
         
-        // 测试new/delete
+        // 测试 new/delete
         {
             Timer t;
             std::vector<std::pair<void*, size_t>> ptrs;
@@ -369,7 +400,7 @@ int main(int argc, char* argv[])
 
     size_t numThreads = 4;
     size_t allocsPerThread = 25000;
-    // 默认seed固定，便于跨版本做稳定对比；也支持CLI覆写。
+    // 默认随机种子固定，便于跨版本做稳定对比；也支持命令行参数覆写。
     uint64_t seed = 20260411ULL;
     if (argc >= 2)
     {
@@ -403,7 +434,7 @@ int main(int argc, char* argv[])
     
     // 运行测试
     PerformanceTest::testSmallAllocation();
-    PerformanceTest::testMultiThreaded(numThreads, allocsPerThread, seed);
+    PerformanceTest::testHighConcurrencySweep(numThreads, allocsPerThread, seed);
     PerformanceTest::testMixedSizes(seed + 1);
 
     printMetricsSummary("Allocator Metrics (Performance Test)");

@@ -66,7 +66,7 @@ void printMetricsSummary(const char* title)
               << m.bytesInUsePeak << std::endl;
 }
 
-} // namespace
+} // 匿名命名空间结束
 
 void testPageCacheBidirectionalMerge()
 {
@@ -114,7 +114,7 @@ void testPageCacheDelayedReclaim()
     std::cout << "Running PageCache delayed reclaim test..." << std::endl;
     PageCache& pageCache = PageCache::getInstance();
 
-    // 先做一次超阈值回收，将PageCache状态收敛到低水位附近，避免历史状态干扰测试。
+    // 先做一次超阈值回收，将 PageCache 状态收敛到低水位附近，避免历史状态干扰测试。
     {
         std::vector<void*> tmp;
         tmp.reserve(PageCache::SCAVENGE_HIGH_WATERMARK_PAGES + 256);
@@ -152,7 +152,7 @@ void testPageCacheDelayedReclaim()
 
     Metrics::getInstance().reset();
 
-    // 超过高水位：应触发scavenge + madvise
+    // 超过高水位：应触发 scavenge + madvise。
     const size_t heavyCount = PageCache::SCAVENGE_HIGH_WATERMARK_PAGES + 192;
     std::vector<void*> heavy;
     heavy.reserve(heavyCount);
@@ -193,10 +193,10 @@ void testSizeClassBoundaries()
 {
     std::cout << "Running size class boundary test..." << std::endl;
 
-    // 3段映射总类数固定为72，是本轮重构的核心约束之一。
+    // 三段映射总类数固定为 72，是本轮重构的核心约束之一。
     assert(SizeClass::kNumClasses == 72);
 
-    // roundUp边界
+    // roundUp 边界。
     assert(SizeClass::roundUp(1) == 8);
     assert(SizeClass::roundUp(8) == 8);
     assert(SizeClass::roundUp(9) == 16);
@@ -217,7 +217,7 @@ void testSizeClassBoundaries()
         assert(SizeClass::getIndex(cls - 1) == i);
     }
 
-    // 超出ThreadCache范围时必须返回哨兵索引，避免越界访问小对象class数组。
+    // 超出 ThreadCache 范围时必须返回哨兵索引，避免越界访问小对象 size class 数组。
     assert(SizeClass::classSize(SizeClass::kNumClasses) == 0);
     assert(SizeClass::getIndex(kThreadCacheMaxBytes + 1) == SizeClass::kNumClasses);
     assert(!SizeClass::useThreadCache(kThreadCacheMaxBytes + 1));
@@ -237,7 +237,7 @@ void testThreadCacheRouting()
         MemoryPool::deallocate(ptr, kThreadCacheMaxBytes);
     }
     const MetricsSnapshot small = Metrics::getInstance().snapshot();
-    // <=8KB 应走 Thread/Central 路径，因此两级命中/未命中计数都应增长。
+    // <= 8KB 应走 ThreadCache/CentralCache 路径，因此两级命中/未命中计数都应增长。
     assert((small.threadHit + small.threadMiss) > 0);
     assert((small.centralHit + small.centralMiss) > 0);
 
@@ -249,7 +249,7 @@ void testThreadCacheRouting()
         MemoryPool::deallocate(ptr, largeSize);
     }
     const MetricsSnapshot large = Metrics::getInstance().snapshot();
-    // >8KB 应绕过 Thread/Central 直达页层，因此两级计数应保持0。
+    // > 8KB 应绕过 ThreadCache/CentralCache 直达页层，因此两级计数应保持 0。
     assert(large.threadHit == 0 && large.threadMiss == 0);
     assert(large.centralHit == 0 && large.centralMiss == 0);
 
@@ -271,7 +271,7 @@ void testBasicAllocation()
     assert(ptr2 != nullptr);
     MemoryPool::deallocate(ptr2, 1024);
 
-    // 测试大内存分配（超过MAX_BYTES）
+    // 测试大内存分配（超过 MAX_BYTES）
     void* ptr3 = MemoryPool::allocate(1024 * 1024);
     assert(ptr3 != nullptr);
     MemoryPool::deallocate(ptr3, 1024 * 1024);
@@ -310,61 +310,82 @@ void testMultiThreading()
 {
     std::cout << "Running multi-threading test..." << std::endl;
 
-    const int NUM_THREADS = 4;
-    const int ALLOCS_PER_THREAD = 1000;
-    std::atomic<bool> has_error{false};
-    
-    auto threadFunc = [&has_error]() 
+    constexpr int ALLOCS_PER_THREAD = 2000;
+    std::vector<int> threadCounts = {4, 8, 16};
+    const unsigned hw = std::thread::hardware_concurrency();
+    if (hw > 0)
     {
-        try 
-        {
-            std::vector<std::pair<void*, size_t>> allocations;
-            allocations.reserve(ALLOCS_PER_THREAD);
-            
-            for (int i = 0; i < ALLOCS_PER_THREAD && !has_error; ++i) 
-            {
-                size_t size = (rand() % 256 + 1) * 8;
-                void* ptr = MemoryPool::allocate(size);
-                
-                if (!ptr) 
-                {
-                    std::cerr << "Allocation failed for size: " << size << std::endl;
-                    has_error = true;
-                    break;
-                }
-                
-                allocations.push_back({ptr, size});
-                
-                if (rand() % 2 && !allocations.empty()) 
-                {
-                    size_t index = rand() % allocations.size();
-                    MemoryPool::deallocate(allocations[index].first, 
-                                         allocations[index].second);
-                    allocations.erase(allocations.begin() + index);
-                }
-            }
-            
-            for (const auto& alloc : allocations) 
-            {
-                MemoryPool::deallocate(alloc.first, alloc.second);
-            }
-        }
-        catch (const std::exception& e) 
-        {
-            std::cerr << "Thread exception: " << e.what() << std::endl;
-            has_error = true;
-        }
-    };
-
-    std::vector<std::thread> threads;
-    for (int i = 0; i < NUM_THREADS; ++i) 
-    {
-        threads.emplace_back(threadFunc);
+        threadCounts.push_back(static_cast<int>(std::min<unsigned>(hw * 2, 32)));
     }
+    std::sort(threadCounts.begin(), threadCounts.end());
+    threadCounts.erase(std::unique(threadCounts.begin(), threadCounts.end()), threadCounts.end());
 
-    for (auto& thread : threads) 
+    for (int numThreads : threadCounts)
     {
-        thread.join();
+        std::cout << "  concurrency=" << numThreads
+                  << ", allocs_per_thread=" << ALLOCS_PER_THREAD << std::endl;
+        std::atomic<bool> has_error{false};
+
+        auto threadFunc = [&has_error, numThreads](int threadId)
+        {
+            try
+            {
+                std::mt19937 gen(static_cast<std::mt19937::result_type>(
+                    20260426U + static_cast<unsigned>(numThreads) * 1009U
+                    + static_cast<unsigned>(threadId) * 1315423911U));
+                std::uniform_int_distribution<int> sizeDis(1, 1024);
+                std::uniform_int_distribution<int> releaseDis(0, 99);
+                std::vector<std::pair<void*, size_t>> allocations;
+                allocations.reserve(ALLOCS_PER_THREAD);
+
+                for (int i = 0; i < ALLOCS_PER_THREAD && !has_error; ++i)
+                {
+                    size_t size = static_cast<size_t>(sizeDis(gen)) * 8;
+                    void* ptr = MemoryPool::allocate(size);
+
+                    if (!ptr)
+                    {
+                        std::cerr << "Allocation failed for size: " << size << std::endl;
+                        has_error = true;
+                        break;
+                    }
+
+                    allocations.push_back({ptr, size});
+
+                    if (!allocations.empty() && releaseDis(gen) < 50)
+                    {
+                        std::uniform_int_distribution<size_t> indexDis(0, allocations.size() - 1);
+                        const size_t index = indexDis(gen);
+                        MemoryPool::deallocate(allocations[index].first, allocations[index].second);
+                        allocations[index] = allocations.back();
+                        allocations.pop_back();
+                    }
+                }
+
+                for (const auto& alloc : allocations)
+                {
+                    MemoryPool::deallocate(alloc.first, alloc.second);
+                }
+            }
+            catch (const std::exception& e)
+            {
+                std::cerr << "Thread exception: " << e.what() << std::endl;
+                has_error = true;
+            }
+        };
+
+        std::vector<std::thread> threads;
+        for (int i = 0; i < numThreads; ++i)
+        {
+            threads.emplace_back(threadFunc, i);
+        }
+
+        for (auto& thread : threads)
+        {
+            thread.join();
+        }
+
+        assert(!has_error);
     }
 
     std::cout << "Multi-threading test passed!" << std::endl;
@@ -375,7 +396,7 @@ void testEdgeCases()
 {
     std::cout << "Running edge cases test..." << std::endl;
     
-    // 测试0大小分配
+    // 测试 0 大小分配。
     void* ptr1 = MemoryPool::allocate(0);
     assert(ptr1 != nullptr);
     MemoryPool::deallocate(ptr1, 0);

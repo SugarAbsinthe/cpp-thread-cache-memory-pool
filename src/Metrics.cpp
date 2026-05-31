@@ -11,8 +11,7 @@ Metrics& Metrics::getInstance()
 
 void Metrics::updatePeak(uint64_t candidate)
 {
-    // Peak bytes are updated with a CAS loop so concurrent allocators cannot
-    // overwrite a larger peak with a smaller observation.
+    // 使用 CAS 循环更新峰值字节数，避免并发分配器用较小观测值覆盖更大峰值。
     uint64_t observed = bytesInUsePeak_.load(std::memory_order_relaxed);
     while (candidate > observed &&
            !bytesInUsePeak_.compare_exchange_weak(
@@ -25,8 +24,7 @@ void Metrics::updatePeak(uint64_t candidate)
 
 void Metrics::recordAllocate(size_t bytes)
 {
-    // Metrics are observational only. Relaxed ordering keeps the hot path
-    // cheaper while preserving atomic increments.
+    // 指标只用于观察；relaxed 内存序能降低热路径成本，同时保证原子递增不丢失。
     allocTotal_.fetch_add(1, std::memory_order_relaxed);
     const uint64_t current =
         bytesInUseCurrent_.fetch_add(static_cast<uint64_t>(bytes), std::memory_order_relaxed)
@@ -38,8 +36,7 @@ void Metrics::recordDeallocate(size_t bytes)
 {
     freeTotal_.fetch_add(1, std::memory_order_relaxed);
 
-    // Saturate at zero to keep diagnostics stable even if a caller supplies an
-    // inconsistent size during experiments.
+    // 下限钳制到 0：即使实验中调用方传入不一致的大小，诊断数据也保持稳定。
     uint64_t current = bytesInUseCurrent_.load(std::memory_order_relaxed);
     while (true)
     {
@@ -191,4 +188,4 @@ void Metrics::reset()
     bytesInUsePeak_.store(0, std::memory_order_relaxed);
 }
 
-} // namespace Hosea_memoryPool
+} // 命名空间 Hosea_memoryPool 结束

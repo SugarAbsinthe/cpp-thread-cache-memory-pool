@@ -4,10 +4,10 @@
 namespace Hosea_memoryPool 
 {
 
-// Per-thread small-object cache.
+// 每线程小对象缓存。
 //
-// The fast path is intentionally lock-free: each thread owns its local free
-// lists and only touches CentralCache when a list is empty or grows too large.
+// 快路径刻意保持无锁：每个线程独占自己的本地自由链表，
+// 只有链表为空或增长过大时才访问 CentralCache。
 class ThreadCache
 {
 public:
@@ -22,28 +22,27 @@ public:
 private:
     ThreadCache() = default;
 
-    // Slow path: fetch a batch from CentralCache and keep the spare blocks
-    // locally to amortize central lock acquisition.
+    // 慢路径：从 CentralCache 批量获取内存块，并把多余块留在本地，
+    // 用来摊薄 CentralCache 加锁成本。
     void* fetchFromCentralCache(size_t index);
 
-    // Return excessive local free-list blocks to CentralCache so one thread
-    // does not hoard memory that other threads could reuse.
+    // 将过多的本地自由链表块归还给 CentralCache，避免单个线程长期占有
+    // 其他线程也可以复用的内存。
     void returnToCentralCache(size_t index);
 
-    // Batch size is derived from a byte budget and clamped by size range.
+    // 批量大小由字节预算推导，并按对象大小区间夹紧。
     size_t getBatchNum(size_t size);
 
-    // Smaller objects are retained more aggressively because they are commonly
-    // hotter and cheaper to keep per thread.
+    // 小对象通常更热且单线程保留成本更低，因此可以更积极地驻留在线程本地。
     size_t getMaxFreeListLength(size_t index) const;
 
-    // Decide whether the local list has grown beyond its target waterline.
+    // 判断本地链表是否超过目标水位线。
     bool shouldReturnToCentralCache(size_t index);
 private:
-    // One intrusive singly-linked free list per size class. Free blocks store
-    // their next pointer in the first sizeof(void*) bytes.
+    // 每个 size class 对应一条侵入式单向自由链表。空闲块会把 next 指针
+    // 存在开头的 sizeof(void*) 字节中。
     std::array<void*, SizeClass::kNumClasses> freeList_{};
-    std::array<size_t, SizeClass::kNumClasses> freeListSize_{}; // 自由链表大小统计
+    std::array<size_t, SizeClass::kNumClasses> freeListSize_{}; // 自由链表长度统计
 };
 
-} // namespace Hosea_memoryPool
+} // 命名空间 Hosea_memoryPool 结束

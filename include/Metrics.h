@@ -7,29 +7,29 @@
 namespace Hosea_memoryPool
 {
 
-// Point-in-time allocator counters used by tests and benchmarks.
+// 测试和性能测试使用的某一时刻分配器计数快照。
 //
-// Metrics are intentionally simple and atomic so the allocator can be observed
-// under multi-threaded tests. They are not required for correctness.
+// 指标刻意保持简单并使用原子变量，便于在多线程测试中观察分配器。
+// 它们不参与正确性判断。
 struct MetricsSnapshot
 {
-    // API-level allocation/free counts.
+    // API 层面的 allocate/deallocate 次数。
     uint64_t allocTotal{0};
     uint64_t freeTotal{0};
 
-    // Cache hit/miss counters for the two small-object cache layers.
+    // 两层小对象缓存的命中/未命中计数。
     uint64_t threadHit{0};
     uint64_t threadMiss{0};
     uint64_t centralHit{0};
     uint64_t centralMiss{0};
 
-    // Batch movement statistics between ThreadCache and CentralCache.
+    // ThreadCache 和 CentralCache 之间批量搬运的统计。
     uint64_t batchFetchBlocks{0};
     uint64_t batchFetchCalls{0};
     uint64_t batchReturnBlocks{0};
     uint64_t batchReturnCalls{0};
 
-    // Contention and page-level behavior.
+    // 锁竞争和页级行为统计。
     uint64_t centralLockSpinCount{0};
     uint64_t spanAllocFromOS{0};
     uint64_t spanReturnToPage{0};
@@ -38,15 +38,15 @@ struct MetricsSnapshot
     uint64_t scavengeCalls{0};
     uint64_t pagesReleasedToOSDelayed{0};
 
-    // Approximate live bytes tracked by allocation/deallocation calls.
+    // 根据 allocate/deallocate 调用近似统计的当前存活字节数。
     uint64_t bytesInUseCurrent{0};
     uint64_t bytesInUsePeak{0};
 };
 
-// Lightweight singleton metrics collector.
+// 轻量级单例指标收集器。
 //
-// All counters use relaxed atomics because they are diagnostic counters; no
-// allocator correctness decision depends on their ordering.
+// 所有计数都使用 relaxed 原子操作，因为它们只是诊断计数；
+// 分配器的正确性决策不依赖这些计数之间的顺序。
 class Metrics
 {
 public:
@@ -100,4 +100,4 @@ private:
     std::atomic<uint64_t> bytesInUsePeak_{0};
 };
 
-} // namespace Hosea_memoryPool
+} // 命名空间 Hosea_memoryPool 结束
